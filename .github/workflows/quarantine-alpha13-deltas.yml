@@ -1,0 +1,46 @@
+name: Fehlerhafte Alpha-13-Delta-Dateien vorübergehend zurückziehen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/quarantine-alpha13-deltas.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  quarantine:
+    if: github.repository == 'InterTakt/distribution' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Nur die bekannten fehlerhaften Installer umbenennen und markieren
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ["GH_REPO"]
+          def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
+          rel=api(f"repos/{repo}/releases/tags/v0.1.0-alpha.13")
+          assert rel["tag_name"]=="v0.1.0-alpha.13" and rel["prerelease"] and not rel["draft"]
+          expected={
+              "InterTakt-Delta-0.1.0-alpha.11-to-0.1.0-alpha.13.exe": (25939248,"94600322fefc0866c95f4a8e342ace010878e5fbcbd77492253a1068849ee911"),
+              "InterTakt-Delta-0.1.0-alpha.12-to-0.1.0-alpha.13.exe": (278623,"b044bba03373549c4655c77ac73c17ac20285ee860a6a4f589220436e254929c"),
+          }
+          assets={x["name"]:x for x in rel["assets"]}
+          to_change=[]
+          for name,(size,sha) in expected.items():
+              if name not in assets:continue
+              a=assets[name]
+              assert a["size"]==size and a.get("digest")=="sha256:"+sha
+              new=name[:-4]+"-defekt.exe"
+              assert new not in assets
+              to_change.append((a,new))
+          label="Fehlerhafter Installer - nicht verwenden; Ersatz in Vorbereitung"
+          for a,new in to_change:
+              api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}","-f",f"name={new}","-f",f"label={label}")
+              check=api(f"repos/{repo}/releases/assets/{a['id']}")
+              assert check.get("label")==label and check["name"]==new and check["digest"]==a["digest"]
+          print("Quarantined only known broken delta assets; original bytes unchanged.")
+          PY
