@@ -1,0 +1,48 @@
+name: Alpha 13 Update-Dateien verifizieren
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: alpha13-delta-label
+  cancel-in-progress: false
+jobs:
+  label:
+    if: github.repository == 'InterTakt/distribution' && (github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.13')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Exakte Release-Dateien prüfen und Delta-Labels hinterlegen
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ["GH_REPO"]
+          tag="v0.1.0-alpha.13"
+          def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
+          rel=api(f"repos/{repo}/releases/tags/{tag}")
+          assert rel["tag_name"]==tag and rel["prerelease"] and not rel["draft"], "Expected published prerelease"
+          expected={
+              "InterTakt-Setup-0.1.0-alpha.13.exe": (425751301,"2a1744c890268af31b368884ce96b279e3d87528083cb0d223c04443b1139e22",None,True),
+              "InterTakt-Delta-0.1.0-alpha.11-to-0.1.0-alpha.13.exe": (25939248,"94600322fefc0866c95f4a8e342ace010878e5fbcbd77492253a1068849ee911","05576941b5dcd7f4eed13ff50c7753c056c90ee6607077f818100dd8808bcd4f",True),
+              "InterTakt-Delta-0.1.0-alpha.12-to-0.1.0-alpha.13.exe": (278623,"b044bba03373549c4655c77ac73c17ac20285ee860a6a4f589220436e254929c","4c6baaf748741e4af3d982da5629c14b9e3359c2816c0657fd13d5da11064a9c",False),
+          }
+          assets={x["name"]:x for x in rel["assets"]}
+          for name,(size,sha,base,required) in expected.items():
+              if not required and name not in assets:continue
+              a=assets[name]
+              assert a["state"]=="uploaded" and a["size"]==size and a.get("digest")=="sha256:"+sha, f"Asset not verified: {name}"
+          for name,(size,sha,base,required) in expected.items():
+              if base is None or name not in assets:continue
+              a=assets[name]
+              label="InterTakt base SHA256: "+base
+              if a.get("label")!=label:api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}","-f",f"label={label}")
+              check=api(f"repos/{repo}/releases/assets/{a['id']}")
+              assert check.get("label")==label and check["name"]==name and check["digest"]=="sha256:"+sha
+          print("Verified Alpha.13 full and all supplied exact delta assets; labels set.")
+          PY
