@@ -1,0 +1,35 @@
+name: Fehlerhaftes Alpha-12-Delta vorübergehend sperren
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/disable-failed-alpha12-delta.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  disable:
+    if: github.repository == 'InterTakt/distribution' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Nur bekanntes fehlerhaftes Delta aus der automatischen Auswahl nehmen
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ["GH_REPO"]
+          def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
+          rel=api(f"repos/{repo}/releases/tags/v0.1.0-alpha.12")
+          assert rel["tag_name"]=="v0.1.0-alpha.12" and rel["prerelease"] and not rel["draft"]
+          name="InterTakt-Delta-0.1.0-alpha.11-to-0.1.0-alpha.12.exe"
+          a=next(x for x in rel["assets"] if x["name"]==name)
+          assert a["size"]==25935209 and a.get("digest")=="sha256:d94634238a70faeeb8e0d63ea1223fe6d2e0209d9c83006da90540032e25f7fd"
+          label="Fehlerhafter Installer - nicht verwenden; Ersatz in Vorbereitung"
+          api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}","-f",f"label={label}")
+          check=api(f"repos/{repo}/releases/assets/{a['id']}")
+          assert check.get("label")==label and check["digest"]==a["digest"]
+          print("Known broken delta disabled for automatic selection; original bytes unchanged.")
+          PY
