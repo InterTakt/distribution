@@ -1,0 +1,46 @@
+name: Alpha 12 Delta-Label verifizieren
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: alpha12-delta-label
+  cancel-in-progress: false
+jobs:
+  label:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.12'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Exakte Release-Dateien prüfen und Delta-Label hinterlegen
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ["GH_REPO"]
+          tag = "v0.1.0-alpha.12"
+          def api(*args):
+              return json.loads(subprocess.check_output(["gh","api",*args], text=True))
+          rel = api(f"repos/{repo}/releases/tags/{tag}")
+          assert rel["tag_name"] == tag and rel["prerelease"] and not rel["draft"], "Expected published prerelease"
+          expected = {
+              "InterTakt-Setup-0.1.0-alpha.12.exe": (425748160, "cec6a5b27810e04976cafbeee96898ccf3698d0f7109f4cf9eb41211cdd2db75"),
+              "InterTakt-Delta-0.1.0-alpha.11-to-0.1.0-alpha.12.exe": (25935209, "d94634238a70faeeb8e0d63ea1223fe6d2e0209d9c83006da90540032e25f7fd"),
+          }
+          assets = {x["name"]: x for x in rel["assets"]}
+          for name, (size, sha) in expected.items():
+              a = assets[name]
+              assert a["state"] == "uploaded" and a["size"] == size and a.get("digest") == "sha256:"+sha, f"Asset not verified: {name}"
+          delta = assets["InterTakt-Delta-0.1.0-alpha.11-to-0.1.0-alpha.12.exe"]
+          label = "InterTakt base SHA256: 05576941b5dcd7f4eed13ff50c7753c056c90ee6607077f818100dd8808bcd4f"
+          if delta.get("label") != label:
+              api("--method","PATCH",f"repos/{repo}/releases/assets/{delta['id']}","-f",f"label={label}")
+          check = api(f"repos/{repo}/releases/assets/{delta['id']}")
+          assert check.get("label") == label and check["name"] == delta["name"] and check["digest"] == delta["digest"], "Label verification failed"
+          print("Verified both artifacts; Delta label set and verified.")
+          PY
