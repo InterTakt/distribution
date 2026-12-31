@@ -1,5 +1,8 @@
 name: Alpha 14 Update-Dateien verifizieren
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/alpha14-delta-label.yml']
   release:
     types: [published]
   workflow_dispatch:
@@ -10,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   label:
-    if: github.repository == 'InterTakt/distribution' && (github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.14')
+    if: github.repository == 'InterTakt/distribution' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.14')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -32,6 +35,18 @@ jobs:
               "InterTakt-Delta-0.1.0-alpha.13-to-0.1.0-alpha.14.exe": (78530572,"fdcde7697a2a9f9a09e7962307e0bcf1926dd12b67583fefba9cd665845e550a","3b1ce2afb79ad10f568af19dc435e40ea8a077839014fc259d2397200440a763",True),
           }
           assets={x["name"]:x for x in rel["assets"]}
+          full=assets["InterTakt-Setup-0.1.0-alpha.14.exe"]
+          assert full["state"]=="uploaded" and full["size"]==425783409 and full.get("digest")=="sha256:0ba6fe93bac78c14aeb574dd51003c145cf7b722291d1df1e5ec2b2a4e26a327"
+          old="InterTakt-Delta-0.1.0-alpha.13-zu-0.1.0-alpha.14.exe"
+          new="InterTakt-Delta-0.1.0-alpha.13-to-0.1.0-alpha.14.exe"
+          assert not (old in assets and new in assets), "Ambiguous delta asset names"
+          if old in assets:
+              a=assets[old]
+              assert a["state"]=="uploaded" and a["size"]==78530572 and a.get("digest")=="sha256:fdcde7697a2a9f9a09e7962307e0bcf1926dd12b67583fefba9cd665845e550a"
+              changed=api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}","-f",f"name={new}")
+              assert changed["name"]==new and changed["digest"]==a["digest"]
+              assets[new]=changed
+              del assets[old]
           for name,(size,sha,base,required) in expected.items():
               if not required and name not in assets:continue
               a=assets[name]
