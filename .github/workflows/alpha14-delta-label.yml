@@ -1,0 +1,47 @@
+name: Alpha 14 Update-Dateien verifizieren
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: alpha14-delta-label
+  cancel-in-progress: false
+jobs:
+  label:
+    if: github.repository == 'InterTakt/distribution' && (github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.14')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Exakte Release-Dateien prüfen und Delta-Labels hinterlegen
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ["GH_REPO"]
+          tag="v0.1.0-alpha.14"
+          def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
+          rel=api(f"repos/{repo}/releases/tags/{tag}")
+          assert rel["tag_name"]==tag and rel["prerelease"] and not rel["draft"], "Expected published prerelease"
+          expected={
+              "InterTakt-Setup-0.1.0-alpha.14.exe": (425783409,"0ba6fe93bac78c14aeb574dd51003c145cf7b722291d1df1e5ec2b2a4e26a327",None,True),
+              "InterTakt-Delta-0.1.0-alpha.13-to-0.1.0-alpha.14.exe": (78530572,"fdcde7697a2a9f9a09e7962307e0bcf1926dd12b67583fefba9cd665845e550a","3b1ce2afb79ad10f568af19dc435e40ea8a077839014fc259d2397200440a763",True),
+          }
+          assets={x["name"]:x for x in rel["assets"]}
+          for name,(size,sha,base,required) in expected.items():
+              if not required and name not in assets:continue
+              a=assets[name]
+              assert a["state"]=="uploaded" and a["size"]==size and a.get("digest")=="sha256:"+sha, f"Asset not verified: {name}"
+          for name,(size,sha,base,required) in expected.items():
+              if base is None or name not in assets:continue
+              a=assets[name]
+              label="InterTakt base SHA256: "+base
+              if a.get("label")!=label:api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}","-f",f"label={label}")
+              check=api(f"repos/{repo}/releases/assets/{a['id']}")
+              assert check.get("label")==label and check["name"]==name and check["digest"]=="sha256:"+sha
+          print("Verified Alpha.14 full and all supplied exact delta assets; labels set.")
+          PY
