@@ -1,0 +1,61 @@
+name: Alpha 17 Update-Dateien verifizieren
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: alpha17-delta-label
+  cancel-in-progress: false
+jobs:
+  label:
+    if: github.repository == 'InterTakt/distribution' && (github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v0.1.0-alpha.17')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/distribution
+    steps:
+      - name: Exakte Release-Dateien prüfen und Delta-Labels hinterlegen
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess,time
+          repo=os.environ["GH_REPO"]
+          tag="v0.1.0-alpha.17"
+          def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
+          expected={
+              "InterTakt-Setup-0.1.0-alpha.17.exe": (425798702,"dc81accffb09e2bb628d9139aef05a3f9c529b7817f0d5af2bed8d93f81aa336",None),
+              "InterTakt-Delta-0.1.0-alpha.16-to-0.1.0-alpha.17.exe": (78354057,"a8a50002a72ae4effa56bee6d7f5b62581d6c45c0d48b73523f4fd8c7b1c8618","2228f4c0f883b70d9086408203a00799912152e9a5bd4018a4bf2f22ac8a60a3"),
+          }
+          for attempt in range(20):
+              rel=api(f"repos/{repo}/releases/tags/{tag}")
+              assert rel["tag_name"]==tag and rel["prerelease"] and not rel["draft"], "Expected published prerelease"
+              assets={a["name"]:a for a in rel["assets"]}
+              known={k for name in expected for k in (name,name.replace("-to-","-zu-"))}
+              assert set(assets)<=known,"Unexpected release assets; no edits performed"
+              found={}
+              for name,(size,sha,base) in expected.items():
+                  matching=[assets[k] for k in set((name,name.replace("-to-","-zu-"))) if k in assets]
+                  assert len(matching)<=1, f"Ambiguous asset name: {name}"
+                  if not matching or matching[0]["state"]!="uploaded" or not matching[0].get("digest"):continue
+                  a=matching[0]
+                  assert a["size"]==size and a["digest"]=="sha256:"+sha, f"Asset not verified: {name}"
+                  found[name]=a
+              if len(found)==len(expected):break
+              time.sleep(10)
+          assert len(found)==len(expected),"Missing uploaded exact artifacts"
+          for name,(size,sha,base) in expected.items():
+              a=found[name]
+              fields=[]
+              if a["name"]!=name:fields+=["-f","name="+name]
+              if base:
+                  label="InterTakt base SHA256: "+base
+                  if a.get("label")!=label:fields+=["-f","label="+label]
+              if fields:api("--method","PATCH",f"repos/{repo}/releases/assets/{a['id']}",*fields)
+              check=api(f"repos/{repo}/releases/assets/{a['id']}")
+              assert check["name"]==name and check["size"]==size and check["digest"]=="sha256:"+sha
+              if base:assert check["label"]==label
+          print("Verified Alpha.17 full and exact A16 delta; label set.")
+          PY
