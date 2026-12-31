@@ -26,7 +26,7 @@ jobs:
           tag="v0.1.0-alpha.16"
           def api(*args):return json.loads(subprocess.check_output(["gh","api",*args],text=True))
           expected={
-              "InterTakt-Setup-0.1.0-alpha.16.exe": (425810160,"b447b5a5d6f85b17ad7b917acd0c4b6159bbd345873ef63d1c0b4f6562de093b",None),
+              "InterTakt-Setup-0.1.0-alpha.16.exe": (425810446,"c3f130897718358a2cc490010da114fdf92b19da31ada42866b533c057dd7a89",None),
               "InterTakt-Delta-0.1.0-alpha.15-to-0.1.0-alpha.16.exe": (78400160,"8c1ecf3e6916e58f45bbbfba2656729257f2eba414831ccfeafbb122a09b14dc","02d90ab9eae5ef4659985ac19e5b26ba417e2ad7a18997bc35f109f16e9f0a1e"),
           }
           for attempt in range(20):
